@@ -1,12 +1,13 @@
 ## Interface: 16001, 11508, 20506, 38000
 ## Title: Thehellest's QoL Tweaks
-## Notes: Auto sell junk, auto repair, per-class reagent restocking, hunter ammo window. Settings: Esc > Options > AddOns.
+## Notes: Auto sell junk, auto repair, per-class reagent restocking, ammo buying and window for any bow/gun class. Settings: Esc > Options > AddOns.
 ## Author: Thehellest
 ## Version: 1.0.0
 ## SavedVariables: ThehellestsQoLTweaksDB
 
 Core.lua
 General.lua
+Ammo.lua
 Classes\Druid.lua
 Classes\Hunter.lua
 Classes\Mage.lua

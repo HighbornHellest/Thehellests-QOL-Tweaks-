@@ -4,6 +4,7 @@
 -- Amounts are saved for every class, but a vendor only ever uses the list of
 -- the class you are logged in on.
 local _, TQT = ...
+local function W(action, fn) return TQT:Wrap(action, fn) end
 
 local CLASS_ORDER = { "DRUID", "HUNTER", "MAGE", "PALADIN", "PRIEST", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR" }
 local CLASS_NAMES = {
@@ -27,9 +28,9 @@ local function NewPage(name)
     page.name = name
     page.refreshers = {}
     page:Hide()
-    page:SetScript("OnShow", function(self)
+    page:SetScript("OnShow", W("opening the " .. name .. " options page", function(self)
         for _, r in ipairs(self.refreshers) do r() end
-    end)
+    end))
     return page
 end
 
@@ -58,14 +59,16 @@ local function Checkbox(page, anchor, label, tooltip, get, set)
     text:SetPoint("LEFT", cb, "RIGHT", 2, 1)
     text:SetFontObject("GameFontHighlight")
     text:SetText(label)
-    cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+    cb:SetScript("OnClick", W("changing the " .. label .. " setting", function(self)
+        set(self:GetChecked() and true or false)
+    end))
     if tooltip then
-        cb:SetScript("OnEnter", function(self)
+        cb:SetScript("OnEnter", W("showing a tooltip", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(label, 1, 1, 1)
             GameTooltip:AddLine(tooltip, nil, nil, nil, true)
             GameTooltip:Show()
-        end)
+        end))
         cb:SetScript("OnLeave", GameTooltip_Hide)
     end
     page.refreshers[#page.refreshers + 1] = function() cb:SetChecked(get() and true or false) end
@@ -95,19 +98,20 @@ local function ReagentRow(page, anchor, reagent)
         if n then TQT.db.reagents[reagent.id] = math.min(math.max(math.floor(n), 0), MAX_AMOUNT) end
         self:SetText(tostring(current()))
     end
-    eb:SetScript("OnEnterPressed", function(self) commit(self); self:ClearFocus() end)
-    eb:SetScript("OnEditFocusLost", commit)
-    eb:SetScript("OnEscapePressed", function(self)
+    local action = "setting the " .. reagent.name .. " amount"
+    eb:SetScript("OnEnterPressed", W(action, function(self) commit(self); self:ClearFocus() end))
+    eb:SetScript("OnEditFocusLost", W(action, commit))
+    eb:SetScript("OnEscapePressed", W(action, function(self)
         self:SetText(tostring(current()))
         self:ClearFocus()
-    end)
-    eb:SetScript("OnEnter", function(self)
+    end))
+    eb:SetScript("OnEnter", W("showing a tooltip", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(reagent.name, 1, 1, 1)
         GameTooltip:AddLine(("Item ID %d. Default %d. Set 0 to stop buying it."):format(reagent.id, reagent.target),
             nil, nil, nil, true)
         GameTooltip:Show()
-    end)
+    end))
     eb:SetScript("OnLeave", GameTooltip_Hide)
 
     page.refreshers[#page.refreshers + 1] = function() eb:SetText(tostring(current())) end
@@ -140,11 +144,6 @@ local function BuildMainPage()
 end
 
 local function BuildClassPage(class)
-    -- Hunters get the AmmoCount page when logged in on a hunter.
-    if class == "HUNTER" and TQT.hunterPanel then
-        return TQT.hunterPanel
-    end
-
     local page = NewPage(CLASS_NAMES[class])
     local title = Title(page, ClassText(class, CLASS_NAMES[class]))
 
@@ -156,7 +155,7 @@ local function BuildClassPage(class)
 
     local list = TQT.classReagents[class] or {}
     if class == "HUNTER" then
-        anchor = Note(page, anchor, "Hunters have no reagents. The ammo window settings show up here when you are logged in on a hunter.", -14)
+        anchor = Note(page, anchor, "Hunters have no reagents. Ammo buying and the ammo window are on the Ammo page, and work for any class with a bow, gun or crossbow.", -14)
     elseif #list == 0 then
         anchor = Note(page, anchor, "No reagents for this class yet.", -14)
     else
@@ -176,10 +175,10 @@ local function BuildClassPage(class)
         reset:SetSize(140, 22)
         reset:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -22)
         reset:SetText("Reset to defaults")
-        reset:SetScript("OnClick", function()
+        reset:SetScript("OnClick", W("resetting " .. CLASS_NAMES[class] .. " reagent amounts", function()
             for _, reagent in ipairs(list) do TQT.db.reagents[reagent.id] = nil end
             for _, r in ipairs(page.refreshers) do r() end
-        end)
+        end))
     end
     return page
 end
@@ -205,6 +204,7 @@ TQT:OnReady(function()
     TQT.mainPage = main
 
     local pages = {}
+    if TQT.ammoPanel then pages[#pages + 1] = TQT.ammoPanel end
     for _, class in ipairs(CLASS_ORDER) do
         pages[#pages + 1] = BuildClassPage(class)
     end
@@ -222,4 +222,4 @@ TQT:OnReady(function()
             InterfaceOptions_AddCategory(page)
         end
     end
-end)
+end, "the options menu")

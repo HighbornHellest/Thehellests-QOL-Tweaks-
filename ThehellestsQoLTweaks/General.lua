@@ -3,35 +3,95 @@
 local _, TQT = ...
 
 local GetCount = (C_Item and C_Item.GetItemCount) or GetItemCount
+local GetNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+local function W(action, fn) return TQT:Wrap(action, fn) end
+local function Gold(n) return GetCoinTextureString(n) end
 
 ---------------------------------------------------------------------------
 -- Auto sell junk: uses the game's own "Sell All Junk" function.
 ---------------------------------------------------------------------------
 
+-- Grey items in your bags and what the vendor will pay for them.
+local function JunkValue()
+    local total = 0
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        for slot = 1, (GetNumSlots(bag) or 0) do
+            local id, count, quality
+            if C_Container and C_Container.GetContainerItemInfo then
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                if info then id, count, quality = info.itemID, info.stackCount, info.quality end
+            else
+                local _, c, _, q = GetContainerItemInfo(bag, slot)
+                id, count, quality = GetContainerItemID(bag, slot), c, q
+            end
+            if id and quality == 0 then
+                local _, _, _, _, _, _, _, _, _, _, sellPrice = GetItemInfo(id)
+                total = total + (sellPrice or 0) * (count or 1)
+            end
+        end
+    end
+    return total
+end
+
 TQT:OnMerchantShow(function()
     if not TQT.db.general.sellJunk then return end
     local api = C_MerchantFrame
-    if not (api and api.SellAllJunkItems) then return end
+    if not (api and api.SellAllJunkItems) then
+        return TQT:ReportError("selling junk", "C_MerchantFrame.SellAllJunkItems doesn't exist on this client")
+    end
     if api.IsSellAllJunkEnabled and not api.IsSellAllJunkEnabled() then return end
 
     local n = api.GetNumJunkItems and api.GetNumJunkItems()
     if n and n == 0 then return end
 
+    local value = JunkValue()
     api.SellAllJunkItems()
-    TQT:Print(n and ("sold %d junk item%s."):format(n, n == 1 and "" or "s") or "sold junk.")
-end)
+
+    local what = n and ("%d junk item%s"):format(n, n == 1 and "" or "s") or "junk"
+    TQT:Print(value > 0 and ("sold %s for about %s."):format(what, Gold(value)) or ("sold %s."):format(what))
+end, 0, "selling junk")
 
 ---------------------------------------------------------------------------
--- Auto repair: uses the game's own repair function.
+-- Auto repair: uses the game's own repair function and reports what it cost.
 ---------------------------------------------------------------------------
 
-local function RepairWithOwnGold(cost)
+local function RepairCostLeft()
+    local cost = GetRepairAllCost()
+    return cost or 0
+end
+
+-- guildPaid / ownPaid are what each source actually paid; left is what is still broken.
+local function ReportRepair(guildPaid, ownPaid, left)
+    local total = guildPaid + ownPaid
+    local msg
+    if total <= 0 then
+        msg = "repair didn't go through"
+    elseif guildPaid > 0 and ownPaid > 0 then
+        msg = ("repaired for %s (guild paid %s, you paid %s)"):format(Gold(total), Gold(guildPaid), Gold(ownPaid))
+    elseif guildPaid > 0 then
+        msg = ("repaired for %s (guild funds)"):format(Gold(total))
+    else
+        msg = ("repaired for %s"):format(Gold(total))
+    end
+    if left > 0 then msg = msg .. (", %s still unrepaired"):format(Gold(left)) end
+    if total <= 0 and left > 0 then
+        TQT:ReportError("repairing", ("repair didn't go through, %s still needs repairing"):format(Gold(left)))
+    else
+        TQT:Print(msg .. ".")
+    end
+end
+
+local function RepairWithOwnGold(cost, guildPaid)
     if GetMoney() < cost then
-        TQT:Print("can't afford repairs (" .. GetCoinTextureString(cost) .. ").")
+        TQT:Print(("can't afford repairs (%s needed)%s."):format(Gold(cost),
+            guildPaid > 0 and (", guild paid " .. Gold(guildPaid)) or ""))
         return
     end
     RepairAllItems()
-    TQT:Print("repaired for " .. GetCoinTextureString(cost) .. ".")
+    C_Timer.After(1, W("checking the repair result", function()
+        local left = RepairCostLeft()
+        ReportRepair(guildPaid, cost - left, left)
+    end))
 end
 
 TQT:OnMerchantShow(function()
@@ -44,22 +104,24 @@ TQT:OnMerchantShow(function()
     local useGuild = TQT.db.general.repairGuild and IsInGuild()
         and CanGuildBankRepair and CanGuildBankRepair()
     if not useGuild then
-        return RepairWithOwnGold(cost)
+        return RepairWithOwnGold(cost, 0)
     end
 
     -- Guild repair can fall short (empty guild bank, withdraw limit), so check
     -- again a moment later and cover the rest with your own gold.
     RepairAllItems(true)
-    C_Timer.After(1, function()
-        local left = GetRepairAllCost()
-        if not left or left <= 0 then
-            TQT:Print("repaired with guild funds (" .. GetCoinTextureString(cost) .. ").")
+    C_Timer.After(1, W("checking the guild repair result", function()
+        local left = RepairCostLeft()
+        local guildPaid = cost - left
+        if left <= 0 then
+            ReportRepair(guildPaid, 0, 0)
         elseif TQT.merchantOpen then
-            TQT:Print("guild funds fell short; paying the rest yourself.")
-            RepairWithOwnGold(left)
+            RepairWithOwnGold(left, guildPaid)
+        else
+            ReportRepair(guildPaid, 0, left)
         end
-    end)
-end)
+    end))
+end, 0, "repairing")
 
 ---------------------------------------------------------------------------
 -- Reagent restocking. Every class file calls
@@ -100,6 +162,9 @@ local function Restock(index, itemID, target)
     if need <= 0 then return end
 
     local price, bundle, available, extendedCost = GetMerchantEntry(index)
+    if not price then
+        return TQT:ReportError("buying reagents", "the vendor gave no price info for item " .. itemID)
+    end
     if extendedCost then return end
     bundle = (bundle and bundle > 0) and bundle or 1
 
@@ -107,8 +172,8 @@ local function Restock(index, itemID, target)
     if available and available >= 0 then
         need = math.min(need, available * bundle)
     end
-    -- don't try to buy more than we can afford
-    if price and price > 0 then
+    -- don't try to buy more than we can afford (a price of 0 means free)
+    if price > 0 then
         need = math.min(need, math.floor(GetMoney() / price) * bundle)
     end
     if need <= 0 then return end
@@ -131,7 +196,8 @@ local function Restock(index, itemID, target)
     end
 
     local link = GetMerchantItemLink(index) or ("item " .. itemID)
-    TQT:Print(("bought %d x %s (now %d/%d)."):format(bought, link, have + bought, target))
+    local cost = price > 0 and (" for " .. Gold(price * math.ceil(bought / bundle))) or ""
+    TQT:Print(("bought %d x %s%s (now %d/%d)."):format(bought, link, cost, have + bought, target))
 end
 
 TQT:OnMerchantShow(function()
@@ -147,6 +213,9 @@ TQT:OnMerchantShow(function()
     for _, r in ipairs(list) do
         local target = TQT.db.reagents[r.id] or r.target
         local index = byID[r.id]
-        if index and target > 0 then Restock(index, r.id, target) end
+        if index and target > 0 then
+            -- one failing reagent must not stop the others
+            TQT:Run("buying " .. r.name, Restock, index, r.id, target)
+        end
     end
-end, 0.5) -- after junk is sold, and once the vendor list has loaded
+end, 0.5, "buying reagents") -- after junk is sold, and once the vendor list has loaded
