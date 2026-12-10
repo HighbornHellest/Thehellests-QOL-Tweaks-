@@ -3,9 +3,10 @@
 local _, TQT = ...
 
 local GetCount = (C_Item and C_Item.GetItemCount) or GetItemCount
+local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 local GetNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
 local function W(action, fn) return TQT:Wrap(action, fn) end
-local function Gold(n) return GetCoinTextureString(n) end
+local function Gold(n) return TQT:Money(n) end
 
 ---------------------------------------------------------------------------
 -- Auto sell junk: uses the game's own "Sell All Junk" function.
@@ -101,7 +102,7 @@ TQT:OnMerchantShow(function()
     local cost, canRepair = GetRepairAllCost()
     if not canRepair or not cost or cost <= 0 then return end
 
-    local useGuild = TQT.db.general.repairGuild and IsInGuild()
+    local useGuild = TQT.db.general.repairGuild and IsInGuild and IsInGuild()
         and CanGuildBankRepair and CanGuildBankRepair()
     if not useGuild then
         return RepairWithOwnGold(cost, 0)

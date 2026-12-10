@@ -20,6 +20,15 @@ function TQT:IsClass(class)
     return self:GetClass() == class
 end
 
+-- Gold/silver/copper text. The game function for this moved into C_CurrencyInfo
+-- on newer clients, so try both and fall back to plain text.
+function TQT:Money(copper)
+    copper = math.floor(copper or 0)
+    local fn = (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString) or GetCoinTextureString
+    if fn then return fn(copper) end
+    return ("%dg %ds %dc"):format(math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100)
+end
+
 ---------------------------------------------------------------------------
 -- Error reporting. Nothing in this addon fails silently: every error is
 -- printed to chat with what it was doing and the error text, kept in a log
@@ -117,6 +126,49 @@ function TQT:OnReady(fn, label)
     local action = "starting " .. (label or "a module")
     if self.ready then self:Run(action, fn) else readyQueue[#readyQueue + 1] = { fn = fn, action = action } end
 end
+
+---------------------------------------------------------------------------
+-- Startup check. Some game functions moved into namespaces (C_Item, C_Container,
+-- ...) on newer clients and some may be gone. Each entry lists every place the
+-- function can live; one that exists nowhere is reported once at login, instead
+-- of being found one error at a time while standing at a vendor.
+---------------------------------------------------------------------------
+
+local needed = {}
+-- Need(name, where it may live, where else it may live, ...)
+local function Need(name, ...)
+    needed[#needed + 1] = { name = name, n = select("#", ...), ... }
+end
+
+Need("GetItemInfo",              C_Item and C_Item.GetItemInfo, GetItemInfo)
+Need("GetItemInfoInstant",       C_Item and C_Item.GetItemInfoInstant, GetItemInfoInstant)
+Need("GetItemCount",             C_Item and C_Item.GetItemCount, GetItemCount)
+Need("EquipItemByName",          C_Item and C_Item.EquipItemByName, EquipItemByName)
+Need("GetContainerNumSlots",     C_Container and C_Container.GetContainerNumSlots, GetContainerNumSlots)
+Need("GetContainerNumFreeSlots", C_Container and C_Container.GetContainerNumFreeSlots, GetContainerNumFreeSlots)
+Need("GetContainerItemID",       C_Container and C_Container.GetContainerItemID, GetContainerItemID)
+Need("GetInventoryItemID",       GetInventoryItemID)
+Need("BuyMerchantItem",          BuyMerchantItem)
+Need("GetMerchantNumItems",      GetMerchantNumItems)
+Need("GetMerchantItemLink",      GetMerchantItemLink)
+Need("GetMerchantItemMaxStack",  GetMerchantItemMaxStack)
+Need("GetMerchantItemInfo",      C_MerchantFrame and C_MerchantFrame.GetItemInfo, GetMerchantItemInfo)
+Need("CanMerchantRepair",        CanMerchantRepair)
+Need("GetRepairAllCost",         GetRepairAllCost)
+Need("RepairAllItems",           RepairAllItems)
+
+TQT:OnReady(function()
+    for _, entry in ipairs(needed) do
+        local found = false
+        for i = 1, entry.n do
+            if entry[i] then found = true end
+        end
+        if not found then
+            TQT:ReportError("checking this client",
+                entry.name .. " doesn't exist on this client, so features that use it won't work")
+        end
+    end
+end, "the client compatibility check")
 
 ---------------------------------------------------------------------------
 -- Merchant dispatcher: one MERCHANT_SHOW listener, handlers run in load order.

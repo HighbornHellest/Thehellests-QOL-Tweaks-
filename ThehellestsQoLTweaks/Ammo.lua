@@ -484,7 +484,7 @@ local function AutoBuy(attempt, verbose)
     local toBuy = bundles * stackCount
     local name = GetItemInfo(itemID) or ("item " .. itemID)
     local tier = isLowerTier and " (lower tier)" or ""
-    local cost = GetCoinTextureString(price * bundles)
+    local cost = TQT:Money(price * bundles)
     if db.fillBag then
         Print(("filled your ammo bag: bought %d x %s%s for %s."):format(toBuy, name, tier, cost))
     else
