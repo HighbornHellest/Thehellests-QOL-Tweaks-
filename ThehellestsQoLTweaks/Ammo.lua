@@ -1,5 +1,6 @@
 -- Ammo (formerly the AmmoCount addon, now for every class): shows the ammo
--- you carry in a movable window (click one to equip it) and tops ammo up at
+-- and your class reagents (Reagents.lua) you carry in one movable window
+-- (click ammo to equip it; each part only shows while you carry some) and tops ammo up at
 -- vendors. It only buys when you have
 --   * a bow, gun or crossbow equipped,
 --   * the matching quiver / ammo pouch in your bags, and
@@ -92,9 +93,6 @@ if frame.SetBackdrop then
     frame:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.35)
 end
 
-local emptyText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-emptyText:SetPoint("CENTER")
-emptyText:SetText("No ammo")
 
 -- The game's own layout cache would also store a dragged frame's position and
 -- restore it after login, fighting our saved position. Opt out of it.
@@ -247,7 +245,7 @@ local function GetButton(i)
     b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
     b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-    b.count:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.count:SetPoint("BOTTOM", 0, 2)
 
     b.equipped = b:CreateTexture(nil, "OVERLAY")
     b.equipped:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
@@ -262,8 +260,20 @@ local function GetButton(i)
     return b
 end
 
+-- Thin line between the ammo and the reagent section
+local divider = frame:CreateTexture(nil, "ARTWORK")
+divider:SetColorTexture(0.6, 0.6, 0.6, 0.5)
+divider:SetSize(1, BUTTON_SIZE - 6)
+divider:Hide()
+local GAP = 10 -- extra space around the divider
+
+local drag = { start = StartMove, stop = StopMove }
+
 local function Update()
     local list, equipped, counts, icons = ScanAmmo()
+    local showAmmo = not db or db.showAmmo ~= false
+    local showReagents = not db or db.showReagents ~= false
+    if not showAmmo then list = {} end
 
     for i, itemID in ipairs(list) do
         local b = GetButton(i)
@@ -291,21 +301,29 @@ local function Update()
         buttons[i].itemID = nil
     end
 
+    -- Reagent section right after the ammo (or at the start when there is none)
     local n = #list
-    emptyText:SetShown(n == 0)
-    local width = n > 0 and (n * BUTTON_SIZE + (n - 1) * SPACING + PADDING * 2) or 70
+    local ammoWidth = n > 0 and (n * BUTTON_SIZE + (n - 1) * SPACING) or 0
+    local reagentX = PADDING + (n > 0 and (ammoWidth + GAP * 2) or 0)
+    local r = TQT.reagentSection
+        and TQT.reagentSection.Layout(frame, reagentX, BUTTON_SIZE, SPACING, drag, showReagents) or 0
+
+    divider:ClearAllPoints()
+    divider:SetPoint("LEFT", frame, "LEFT", PADDING + ammoWidth + GAP, 0)
+    divider:SetShown(n > 0 and r > 0)
+
+    local width = PADDING * 2
+    if n > 0 then width = width + ammoWidth end
+    if n > 0 and r > 0 then width = width + GAP * 2 end
+    if r > 0 then width = width + r * BUTTON_SIZE + (r - 1) * SPACING end
     frame:SetWidth(width)
 
-    if db and db.hidden then
-        frame:Hide()
-    elseif db and db.hideWhenEmpty and n == 0 then
-        frame:Hide()
-    elseif n == 0 and not GetWeaponAmmoSubclass() then
-        frame:Hide() -- no ammo and no bow/gun: this character doesn't use ammo
-    else
-        frame:Show()
-    end
+    -- Each section only shows while you carry something for it; nothing at all hides the window
+    frame:SetShown(not (db and db.hidden) and (n + r) > 0)
 end
+
+-- Options.lua calls this after a reagent "keep up to" amount changes
+function TQT:RefreshReagentWindow() Update() end
 
 -- Throttle updates: bag events can fire in bursts
 local pending = false
@@ -518,7 +536,7 @@ title:SetText("Ammo")
 
 local subtitle = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-subtitle:SetText("Shows carried ammo in a movable window and tops it up at vendors, for any class with a bow, gun or crossbow.")
+subtitle:SetText("Ammo warning and ammo buying. The window itself (show, lock, scale) is on the main page.")
 
 local function Header(text, anchor, yOff)
     local h = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -585,66 +603,12 @@ local function NumberBox(label, anchor, get, set)
     return text
 end
 
-local function ScaleSlider(anchor)
-    local label = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    label:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 4, -14)
-
-    local s = CreateFrame("Slider", nil, panel, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    s:SetOrientation("HORIZONTAL")
-    s:SetSize(200, 16)
-    s:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -8)
-    s:SetMinMaxValues(0.5, 3)
-    s:SetValueStep(0.05)
-    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
-    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    if s.SetBackdrop then
-        s:SetBackdrop({
-            bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
-            edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
-            tile = true, tileSize = 8, edgeSize = 8,
-            insets = { left = 3, right = 3, top = 6, bottom = 6 },
-        })
-    end
-    local function setLabel(v) label:SetText(("Window scale: %.2f"):format(v)) end
-    s:SetScript("OnValueChanged", W("changing the ammo window scale", function(self, v)
-        v = math.floor(v * 20 + 0.5) / 20
-        setLabel(v)
-        if not db or self.refreshing then return end
-        db.scale = v
-        SetWindowScale(v)
-    end))
-    refreshers[#refreshers + 1] = function()
-        s.refreshing = true
-        local v = db.scale or 1
-        s:SetValue(v)
-        setLabel(v)
-        s.refreshing = false
-    end
-    return s
-end
-
 local function BuildOptions()
-    local winHeader = Header("Window", subtitle, -16)
-    local cbShow = Checkbox("Show window", "Show the AmmoCount window.", winHeader,
-        function() return not db.hidden end, function(v) db.hidden = not v end)
-    local cbLock = Checkbox("Lock position", "Prevent the window from being dragged.", cbShow,
-        function() return db.locked end, function(v) db.locked = v end)
-    local cbEmpty = Checkbox("Hide when no ammo", "Hide the window while you carry no ammo.", cbLock,
-        function() return db.hideWhenEmpty end, function(v) db.hideWhenEmpty = v end)
-    local low = NumberBox("Low ammo warning below", cbEmpty,
+    local winHeader = Header("Warning", subtitle, -16)
+    local low = NumberBox("Low ammo warning below", winHeader,
         function() return db.lowAmmo or LOW_AMMO end, function(v) db.lowAmmo = v end)
-    local slider = ScaleSlider(low)
 
-    local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    reset:SetSize(130, 22)
-    reset:SetPoint("LEFT", slider, "RIGHT", 24, 0)
-    reset:SetText("Reset position")
-    reset:SetScript("OnClick", W("resetting the ammo window position", function()
-        ResetPosition()
-        for _, r in ipairs(refreshers) do r() end
-    end))
-
-    local buyHeader = Header("Vendor", slider, -24)
+    local buyHeader = Header("Vendor", low, -24)
     local cbBuy = Checkbox("Auto-buy ammo at vendors",
         "Needs a bow, gun or crossbow equipped and the matching quiver or ammo pouch in your bags. Tops ammo up to the amount below.",
         buyHeader, function() return db.autobuy end, function(v) db.autobuy = v end)
@@ -672,6 +636,13 @@ panel:SetScript("OnShow", W("opening the ammo options", function()
     end
     for _, r in ipairs(refreshers) do r() end
 end))
+
+-- The main options page drives the window through these (settings stay in TQT.db.ammo)
+TQT.itemWindow = {
+    Update = function() Update() end,
+    SetScale = function(v) SetWindowScale(v) end,
+    ResetPosition = function() ResetPosition() end,
+}
 
 -- Options.lua picks this panel up as the "Ammo" page of the main options menu
 TQT.ammoPanel = panel
@@ -732,9 +703,13 @@ local function HandleSlash(msg)
     elseif cmd == "toggle" or cmd == "show" or cmd == "hide" then
         if cmd == "toggle" then db.hidden = not db.hidden else db.hidden = (cmd == "hide") end
         Update()
-    elseif cmd == "empty" then
-        db.hideWhenEmpty = not db.hideWhenEmpty
-        Print("hide when no ammo " .. (db.hideWhenEmpty and "on" or "off"))
+    elseif cmd == "showammo" then
+        db.showAmmo = db.showAmmo == false
+        Print("show ammo in the window " .. (db.showAmmo and "on" or "off"))
+        Update()
+    elseif cmd == "reagents" then
+        db.showReagents = db.showReagents == false
+        Print("show reagents in the window " .. (db.showReagents and "on" or "off"))
         Update()
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(math.max(tonumber(arg), 0.5), 3)
@@ -791,7 +766,8 @@ local function HandleSlash(msg)
         print("  /ammo buy - buy ammo now at the open vendor (reports why if it can't)")
         print("  /ammo lock - lock/unlock dragging")
         print("  /ammo toggle | show | hide - show or hide the window")
-        print("  /ammo empty - toggle hiding the window when you carry no ammo")
+        print("  /ammo showammo - toggle the ammo part of the window (" .. (db.showAmmo ~= false and "on" or "off") .. ")")
+        print("  /ammo reagents - toggle the reagent part of the window (" .. (db.showReagents ~= false and "on" or "off") .. ")")
         print("  /ammo scale <0.5-3> - set window scale")
         print("  /ammo reset - reset position and scale")
         print("  /ammo autobuy - toggle auto-buying ammo at vendors (" .. (db.autobuy and "on" or "off") .. ")")

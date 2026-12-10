@@ -75,6 +75,91 @@ local function Checkbox(page, anchor, label, tooltip, get, set)
     return cb
 end
 
+local function Header(page, anchor, text)
+    local h = page:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    h:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -20)
+    h:SetText(text)
+    return h
+end
+
+-- "Label [ 10 ] suffix". Returns the label, which sits 4px right of anchor.
+local function NumberBox(page, anchor, label, suffix, tooltip, get, set)
+    local text = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    text:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 4, -12)
+    text:SetText(label)
+
+    local eb = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
+    eb:SetSize(50, 20)
+    eb:SetPoint("LEFT", text, "RIGHT", 12, 0)
+    eb:SetAutoFocus(false)
+    eb:SetNumeric(true)
+    eb:SetMaxLetters(3)
+    if suffix then
+        local s = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        s:SetPoint("LEFT", eb, "RIGHT", 4, 0)
+        s:SetText(suffix)
+    end
+    local function commit(self)
+        local n = tonumber(self:GetText())
+        if n then set(math.floor(n)) end
+        self:SetText(tostring(get()))
+    end
+    local action = "setting " .. label:lower()
+    eb:SetScript("OnEnterPressed", W(action, function(self) commit(self); self:ClearFocus() end))
+    eb:SetScript("OnEditFocusLost", W(action, commit))
+    eb:SetScript("OnEscapePressed", W(action, function(self)
+        self:SetText(tostring(get()))
+        self:ClearFocus()
+    end))
+    if tooltip then
+        eb:SetScript("OnEnter", W("showing a tooltip", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(label, 1, 1, 1)
+            GameTooltip:AddLine(tooltip, nil, nil, nil, true)
+            GameTooltip:Show()
+        end))
+        eb:SetScript("OnLeave", GameTooltip_Hide)
+    end
+    page.refreshers[#page.refreshers + 1] = function() eb:SetText(tostring(get())) end
+    return text
+end
+
+local function ScaleSlider(page, anchor, get, set)
+    local label = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    label:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -14)
+
+    local s = CreateFrame("Slider", nil, page, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    s:SetOrientation("HORIZONTAL")
+    s:SetSize(200, 16)
+    s:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -8)
+    s:SetMinMaxValues(0.5, 3)
+    s:SetValueStep(0.05)
+    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
+    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    if s.SetBackdrop then
+        s:SetBackdrop({
+            bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+            edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+            tile = true, tileSize = 8, edgeSize = 8,
+            insets = { left = 3, right = 3, top = 6, bottom = 6 },
+        })
+    end
+    local function setLabel(v) label:SetText(("Window scale: %.2f"):format(v)) end
+    s:SetScript("OnValueChanged", W("changing the window scale", function(self, v)
+        v = math.floor(v * 20 + 0.5) / 20
+        setLabel(v)
+        if not self.refreshing then set(v) end
+    end))
+    page.refreshers[#page.refreshers + 1] = function()
+        s.refreshing = true
+        local v = get()
+        s:SetValue(v)
+        setLabel(v)
+        s.refreshing = false
+    end
+    return s
+end
+
 -- One reagent row: "Flash Powder .......... [ 20 ]"
 local function ReagentRow(page, anchor, reagent)
     local label = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -96,6 +181,7 @@ local function ReagentRow(page, anchor, reagent)
     local function commit(self)
         local n = tonumber(self:GetText())
         if n then TQT.db.reagents[reagent.id] = math.min(math.max(math.floor(n), 0), MAX_AMOUNT) end
+        if TQT.RefreshReagentWindow then TQT:RefreshReagentWindow() end
         self:SetText(tostring(current()))
     end
     local action = "setting the " .. reagent.name .. " amount"
@@ -125,7 +211,7 @@ end
 local function BuildMainPage()
     local page = NewPage(TQT.name)
     local title = Title(page, TQT.name)
-    local sub = Note(page, title, "Tweaks that run when you open a vendor. Reagent amounts are on the class pages.", -6)
+    local sub = Note(page, title, "Tweaks that run when you open a vendor, and the ammo & reagent window. Reagent amounts are on the class pages, ammo settings on the Ammo page.", -6)
 
     local g = TQT.db.general
     local cb = Checkbox(page, sub, "Auto sell junk",
@@ -140,6 +226,49 @@ local function BuildMainPage()
     cb = Checkbox(page, cb, "Auto buy class reagents",
         "Master switch for reagent buying. Each class page sets what and how much. Only your current class's reagents are ever bought.",
         function() return g.reagents end, function(v) g.reagents = v end)
+
+    -- The ammo + reagent window. Its settings live in TQT.db.ammo (Ammo.lua owns the window).
+    local a = TQT.db.ammo
+    local win = TQT.itemWindow
+    local function Refresh() if win then win.Update() end end
+
+    -- Bag slot counter on the backpack button (BagSlots.lua)
+    local function RefreshBags() if TQT.RefreshBagCounter then TQT:RefreshBagCounter() end end
+    local bagHead = Header(page, cb, "Bags")
+    cb = Checkbox(page, bagHead, "Bag slot counter on the backpack",
+        "Shows free/total bag slots on the backpack button: green with plenty of room, yellow then orange when getting low, red when (nearly) full. Quivers, ammo pouches and other special bags are not counted.",
+        function() return g.bagCounter end, function(v) g.bagCounter = v; RefreshBags() end)
+    cb = Checkbox(page, cb, "Count used slots instead of free",
+        "Show used/total instead of free/total. The color still follows how much room is left.",
+        function() return g.bagCounterUsed end, function(v) g.bagCounterUsed = v; RefreshBags() end)
+
+    local head = Header(page, cb, "Ammo & reagent window")
+    cb = Checkbox(page, head, "Show window",
+        "One movable window with the ammo and class reagents you carry. Each part only shows while you carry something for it.",
+        function() return not a.hidden end, function(v) a.hidden = not v; Refresh() end)
+    cb = Checkbox(page, cb, "Show ammo",
+        "Show the ammo you carry (click one to equip it). The low ammo warning is on the Ammo page.",
+        function() return a.showAmmo ~= false end, function(v) a.showAmmo = v; Refresh() end)
+    cb = Checkbox(page, cb, "Show reagents",
+        "Show the reagents of your current class that you carry, next to the ammo.",
+        function() return a.showReagents ~= false end, function(v) a.showReagents = v; Refresh() end)
+    cb = Checkbox(page, cb, "Lock position", "Prevent the window from being dragged.",
+        function() return a.locked end, function(v) a.locked = v end)
+    local low = NumberBox(page, cb, "Low reagent warning below", "%",
+        "A reagent's count turns red when you carry less than this percentage of its \"keep up to\" amount on your class page. 0 turns the warning off.",
+        function() return g.lowReagentPct or 10 end,
+        function(v) g.lowReagentPct = math.min(v, 100); Refresh() end)
+    local slider = ScaleSlider(page, low, function() return a.scale or 1 end,
+        function(v) a.scale = v; if win then win.SetScale(v) end end)
+
+    local reset = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    reset:SetSize(130, 22)
+    reset:SetPoint("LEFT", slider, "RIGHT", 24, 0)
+    reset:SetText("Reset position")
+    reset:SetScript("OnClick", W("resetting the window position", function()
+        if win then win.ResetPosition() end
+        for _, r in ipairs(page.refreshers) do r() end
+    end))
     return page
 end
 
@@ -177,6 +306,7 @@ local function BuildClassPage(class)
         reset:SetText("Reset to defaults")
         reset:SetScript("OnClick", W("resetting " .. CLASS_NAMES[class] .. " reagent amounts", function()
             for _, reagent in ipairs(list) do TQT.db.reagents[reagent.id] = nil end
+            if TQT.RefreshReagentWindow then TQT:RefreshReagentWindow() end
             for _, r in ipairs(page.refreshers) do r() end
         end))
     end

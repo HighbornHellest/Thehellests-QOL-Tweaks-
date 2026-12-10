@@ -103,6 +103,9 @@ local DEFAULTS = {
         repair = true,
         repairGuild = false, -- try guild funds first, then your own gold
         reagents = true,
+        lowReagentPct = 10, -- reagent count turns red below this % of its "keep up to" amount
+        bagCounter = true,      -- free/total slot counter on the backpack button
+        bagCounterUsed = false, -- show used slots instead of free ones
     },
     reagents = {}, -- [itemID] = buy amount you set in the options menu (0 = off)
     ammo = {},     -- Ammo.lua keeps its own settings in here
@@ -226,8 +229,9 @@ local TOGGLES = {
     repair   = { key = "repair",      label = "auto repair" },
     guild    = { key = "repairGuild", label = "repair with guild funds first" },
     reagents = { key = "reagents",    label = "auto buy class reagents" },
+    bags     = { key = "bagCounter",  label = "bag slot counter on the backpack" },
 }
-local TOGGLE_ORDER = { "junk", "repair", "guild", "reagents" }
+local TOGGLE_ORDER = { "junk", "repair", "guild", "reagents", "bags" }
 
 local function OnOff(v) return v and "|cff00ff00on|r" or "|cffff4444off|r" end
 
@@ -242,6 +246,7 @@ local function HandleSlash(msg)
     if toggle then
         g[toggle.key] = not g[toggle.key]
         TQT:Print(toggle.label .. " " .. OnOff(g[toggle.key]))
+        if toggle.key == "bagCounter" and TQT.RefreshBagCounter then TQT:RefreshBagCounter() end
     elseif cmd == "config" or cmd == "options" then
         TQT:OpenOptions()
     elseif cmd == "errors" then
@@ -267,6 +272,7 @@ local function HandleSlash(msg)
         print("  /tqt errors - show errors from this session")
         print("  /tqt id <shift-click item> - print an item's ID")
         print("  /ammo - ammo window and ammo buying (all classes)")
+        print("  /ammo reagents - show/hide your reagents in the ammo window")
     end
 end
 
