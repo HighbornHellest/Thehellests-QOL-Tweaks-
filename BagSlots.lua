@@ -44,7 +44,12 @@ local function Update()
     if not text then
         local button = MainMenuBarBackpackButton
         if not button then return end
-        text = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+        -- Own holder frame a few levels above the button, so the bar art and
+        -- the button's own textures can't cover the text
+        local holder = CreateFrame("Frame", nil, button)
+        holder:SetAllPoints(button)
+        holder:SetFrameLevel(button:GetFrameLevel() + 10)
+        text = holder:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
         text:SetPoint("BOTTOM", button, "BOTTOM", 0, 2) -- same spot as the ammo counts
         local font, size = text:GetFont()
         if font then text:SetFont(font, size or 10, "OUTLINE") end

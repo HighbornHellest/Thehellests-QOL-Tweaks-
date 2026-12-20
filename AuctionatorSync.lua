@@ -54,8 +54,22 @@ local function Me()
     return UnitName("player")
 end
 
+-- Realm names compared without spaces, dashes or case ("Nyfang", "Ny-fang" ...)
+local function NormRealm(r)
+    return (r or ""):gsub("[%s%-']", ""):lower()
+end
+
+-- Our own guild broadcasts come back to us. The sender may or may not carry
+-- "-Realm" (depends on the client and server), so compare the name part, and
+-- the realm part only when there is one.
 local function IsMe(sender)
-    return Ambiguate(sender or "", "none") == Me()
+    sender = sender or ""
+    local name, realm = sender:match("^([^%-]+)%-(.+)$")
+    name = name or sender
+    if name ~= Me() then return false end
+    if not realm then return true end
+    local mine = (GetNormalizedRealmName and GetNormalizedRealmName()) or GetRealmName() or ""
+    return NormRealm(realm) == NormRealm(mine) or NormRealm(realm) == NormRealm(GetRealmName())
 end
 
 local function NewestDay(entry)

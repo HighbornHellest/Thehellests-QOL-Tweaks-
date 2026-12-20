@@ -4,12 +4,14 @@
 ## Author: Thehellest
 ## Version: 1.0.0
 ## SavedVariables: ThehellestsQoLTweaksDB
+## OptionalDeps: Auctionator
 
 Core.lua
 General.lua
 Ammo.lua
 Reagents.lua
 BagSlots.lua
+AuctionatorSync.lua
 Classes\Druid.lua
 Classes\Hunter.lua
 Classes\Mage.lua

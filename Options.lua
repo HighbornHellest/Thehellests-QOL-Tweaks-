@@ -242,6 +242,16 @@ local function BuildMainPage()
         "Show used/total instead of free/total. The color still follows how much room is left.",
         function() return g.bagCounterUsed end, function(v) g.bagCounterUsed = v; RefreshBags() end)
 
+    -- Guild price sync (AuctionatorSync.lua)
+    local syncHead = Header(page, cb, "Auctionator")
+    cb = Checkbox(page, syncHead, "Guild price sync",
+        "Shares your Auctionator prices with guild members who also run this addon: your scans go out to the guild, and at login you get newer scans you missed (last 3 days). Newer prices of your own are never overwritten. /tqt sync status shows the last sync.",
+        function() return g.auctionatorSync end, function(v) g.auctionatorSync = v end)
+    if not (TQT.AuctionatorSyncAvailable and TQT:AuctionatorSyncAvailable()) then
+        cb:Disable()
+        cb = Note(page, cb, "Auctionator is not loaded, so there is nothing to sync.", -2)
+    end
+
     local head = Header(page, cb, "Ammo & reagent window")
     cb = Checkbox(page, head, "Show window",
         "One movable window with the ammo and class reagents you carry. Each part only shows while you carry something for it.",

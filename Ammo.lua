@@ -3,7 +3,8 @@
 -- (click ammo to equip it; each part only shows while you carry some) and tops ammo up at
 -- vendors. It only buys when you have
 --   * a bow, gun or crossbow equipped,
---   * the matching quiver / ammo pouch in your bags, and
+--   * room for it (a matching quiver / ammo pouch is used when you have one,
+--     otherwise free space in your normal bags), and
 --   * less ammo than the amount you set (or room left, with "fill ammo bag" on).
 -- Settings live in TQT.db.ammo; slash commands are /ammo.
 
@@ -81,7 +82,8 @@ frame:SetClampedToScreen(true)
 frame:SetMovable(true)
 frame:EnableMouse(true)
 frame:RegisterForDrag("LeftButton")
-frame:SetFrameStrata("MEDIUM")
+-- HIGH so the action bar art (gryphons, end caps) can't draw over the window
+frame:SetFrameStrata("HIGH")
 if frame.SetBackdrop then
     frame:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -207,10 +209,48 @@ local function ScanAmmo()
     return list, equipped, counts, icons
 end
 
+local PickupContainerItem = (C_Container and C_Container.PickupContainerItem) or PickupContainerItem
+
+-- Equips ammo the way dragging it onto the ammo slot does: pick the stack up
+-- from the bag and put it in the slot. EquipItemByName doesn't reliably
+-- handle the ammo slot on every client, so it's only the fallback.
+local function Dbg(...)
+    if db and db.debugEquip then TQT:Print("[equip] " .. strjoin(" ", tostringall(...))) end
+end
+
+local function EquipAmmo(itemID)
+    Dbg("want", itemID, "slot", AMMO_SLOT, "now", GetInventoryItemID("player", AMMO_SLOT))
+    if InCombatLockdown and InCombatLockdown() then
+        TQT:Print("can't change ammo in combat.")
+        return
+    end
+    for bag = 0, NUM_BAGS do
+        for slot = 1, (GetNumSlots(bag) or 0) do
+            if GetSlotItemID(bag, slot) == itemID then
+                ClearCursor()
+                PickupContainerItem(bag, slot)
+                Dbg("picked up bag", bag, "slot", slot, "cursor", CursorHasItem())
+                if CursorHasItem() then
+                    if EquipCursorItem then EquipCursorItem(AMMO_SLOT) end
+                    Dbg("after EquipCursorItem, cursor", CursorHasItem())
+                    if CursorHasItem() then PickupInventoryItem(AMMO_SLOT) end
+                    Dbg("after PickupInventoryItem, cursor", CursorHasItem())
+                    ClearCursor()
+                    C_Timer.After(0.5, function() Dbg("ammo slot now", GetInventoryItemID("player", AMMO_SLOT)) end)
+                    return
+                end
+            end
+        end
+    end
+    Dbg("no bag stack found, using EquipItemByName")
+    EquipItemByName(GetItemInfo(itemID) or itemID)
+end
+
 local function Button_OnClick(self)
+    Dbg("click", self:GetName(), "item", self.itemID, "equipped", GetInventoryItemID("player", AMMO_SLOT))
     if not self.itemID then return end
     if self.itemID == GetInventoryItemID("player", AMMO_SLOT) then return end
-    EquipItemByName(self.itemID)
+    EquipAmmo(self.itemID)
 end
 
 local function Button_OnEnter(self)
@@ -360,6 +400,27 @@ local function AmmoBagRoom(bags, stackSize)
     return capacity - used
 end
 
+-- Room, in items of this ammo, in your normal bags (no quiver/pouch): empty
+-- slots plus what still fits on partial stacks of the same item.
+local function NormalBagRoom(itemID, stackSize)
+    local room = 0
+    for bag = 0, NUM_BAGS do
+        local slots = GetNumSlots(bag) or 0
+        local _, bagType = GetNumFreeSlots(bag)
+        if slots > 0 and (not bagType or bagType == 0) then
+            for slot = 1, slots do
+                local id = GetSlotItemID(bag, slot)
+                if not id then
+                    room = room + stackSize
+                elseif id == itemID then
+                    room = room + math.max(0, stackSize - (GetSlotInfo(bag, slot)))
+                end
+            end
+        end
+    end
+    return room
+end
+
 local function GetMerchantEntry(index)
     if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
         local info = C_MerchantFrame.GetItemInfo(index)
@@ -419,12 +480,9 @@ local function AutoBuy(attempt, verbose)
     if not subClass then return Skip("no bow, gun or crossbow equipped; not buying ammo.") end
     local ammoName = subClass == 2 and "arrows" or "bullets"
 
-    -- 2. You need the matching quiver / ammo pouch.
+    -- 2. A matching quiver / ammo pouch is used when you have one; without one
+    --    the ammo goes into your normal bags.
     local bags = FindAmmoBags(subClass)
-    if #bags == 0 then
-        return Skip(("no %s equipped for %s; not buying ammo."):format(
-            subClass == 2 and "quiver" or "ammo pouch", ammoName))
-    end
 
     local index, itemID, notCached = FindBestMerchantAmmo(subClass)
     if notCached and (attempt or 0) < 5 then
@@ -462,7 +520,7 @@ local function AutoBuy(attempt, verbose)
     -- 3. How much to buy.
     local have = ownedTotal
     local want
-    if db.fillBag then
+    if db.fillBag and #bags > 0 then
         -- Fill mode: top the quiver/pouch up completely, ignoring the amount you
         -- set and how big the bag is.
         want = AmmoBagRoom(bags, stackSize or 200)
@@ -476,6 +534,14 @@ local function AutoBuy(attempt, verbose)
         want = target - have
     end
 
+    -- Without a quiver/pouch, never buy more than fits in your normal bags.
+    local room
+    if #bags == 0 then
+        room = NormalBagRoom(itemID, stackSize or 200)
+        if room <= 0 then return Skip("no room in your bags for " .. ammoName .. ".") end
+        want = math.min(want, room)
+    end
+
     local price, stackCount, numAvailable = GetMerchantEntry(index)
     if not price then
         return TQT:ReportError("buying ammo", "the vendor gave no price info for item " .. itemID)
@@ -486,6 +552,10 @@ local function AutoBuy(attempt, verbose)
     -- quantity: the meaning of the quantity argument differs between clients
     -- (items vs. bundles), which can massively overbuy.
     local bundles = math.ceil(want / stackCount)
+    if room then
+        bundles = math.min(bundles, math.floor(room / stackCount))
+        if bundles <= 0 then return Skip("not enough bag room for a full vendor bundle of " .. ammoName .. ".") end
+    end
     -- A price of 0 (free ammo) means money is no limit; never divide by it.
     if price > 0 then bundles = math.min(bundles, math.floor(GetMoney() / price)) end
     if numAvailable and numAvailable > 0 then bundles = math.min(bundles, numAvailable) end
@@ -503,7 +573,7 @@ local function AutoBuy(attempt, verbose)
     local name = GetItemInfo(itemID) or ("item " .. itemID)
     local tier = isLowerTier and " (lower tier)" or ""
     local cost = TQT:Money(price * bundles)
-    if db.fillBag then
+    if db.fillBag and #bags > 0 then
         Print(("filled your ammo bag: bought %d x %s%s for %s."):format(toBuy, name, tier, cost))
     else
         Print(("had %d, bought %d x %s%s for %s (target %d)."):format(have, toBuy, name, tier, cost, target))
@@ -511,7 +581,7 @@ local function AutoBuy(attempt, verbose)
 
     -- Don't swap away from better ammo you're still carrying
     if db.autoequip and not isLowerTier and GetInventoryItemID("player", AMMO_SLOT) ~= itemID then
-        C_Timer.After(1, W("equipping the bought ammo", function() EquipItemByName(itemID) end))
+        C_Timer.After(1, W("equipping the bought ammo", function() EquipAmmo(itemID) end))
     end
 end
 
@@ -610,7 +680,7 @@ local function BuildOptions()
 
     local buyHeader = Header("Vendor", low, -24)
     local cbBuy = Checkbox("Auto-buy ammo at vendors",
-        "Needs a bow, gun or crossbow equipped and the matching quiver or ammo pouch in your bags. Tops ammo up to the amount below.",
+        "Needs a bow, gun or crossbow equipped. Uses your quiver or ammo pouch when you have one, otherwise free space in your normal bags. Tops ammo up to the amount below.",
         buyHeader, function() return db.autobuy end, function(v) db.autobuy = v end)
     local target = NumberBox("Top ammo up to", cbBuy,
         function() return db.buyTarget or DEFAULT_TARGET end, function(v) db.buyTarget = v end)
@@ -619,7 +689,7 @@ local function BuildOptions()
     spacer:SetSize(1, 1)
     spacer:SetPoint("TOPLEFT", target, "BOTTOMLEFT", -4, -6)
     local cbFill = Checkbox("Fill ammo bag completely",
-        "Buy until your quiver or ammo pouch is full, ignoring the amount above and how big the bag is.",
+        "Buy until your quiver or ammo pouch is full, ignoring the amount above and how big the bag is. Without a quiver/pouch the amount above is used.",
         spacer, function() return db.fillBag end, function(v) db.fillBag = v end)
     local cbLower = Checkbox("Buy lower tier ammo",
         "If the vendor only sells ammo worse than what you carry, buy it anyway to reach the target.",
@@ -717,6 +787,9 @@ local function HandleSlash(msg)
     elseif cmd == "autobuy" then
         db.autobuy = not db.autobuy
         Print("auto-buy " .. (db.autobuy and "on" or "off"))
+    elseif cmd == "debug" then
+        db.debugEquip = not db.debugEquip
+        Print("equip debug output " .. (db.debugEquip and "on" or "off"))
     elseif cmd == "fill" then
         db.fillBag = not db.fillBag
         Print("fill ammo bag completely " .. (db.fillBag and "on" or "off"))
